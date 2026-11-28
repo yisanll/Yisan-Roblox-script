@@ -396,11 +396,12 @@ local recoilComp = false
 local tpSpin = false
 local tpSpinSpeed = 540
 
-local tpEnabled = true
+local tpEnabled = false
 local tpDistance = 6
 local tpSens = 0.004
 local tpYaw = 0
 local tpPitch = 0
+local tpDeactivate
 
 local forceLock = false
 local recoilTimer = 0
@@ -1100,9 +1101,12 @@ local TabProtect = Window:Tab({
 TabVisual:Toggle({
     Title = "Third Person",
     Type = "Checkbox",
-    Value = true,
+    Value = false,
     Callback = function(state)
         tpEnabled = state
+        if not state then
+            tpDeactivate()
+        end
     end,
 })
 
@@ -1546,10 +1550,7 @@ local function tpViewmodel(visible)
     end
 end
 
-local function tpDeactivate()
-    if not tpActive then
-        return
-    end
+tpDeactivate = function()
     tpActive = false
     tpGui.Enabled = false
     tpViewmodel(true)
