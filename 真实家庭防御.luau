@@ -56,21 +56,6 @@ local function buildWindUI(source)
 end
 
 local function loadWindUI()
-    for _ = 1, 3 do
-        local okRemote, remote = pcall(function()
-            return game:HttpGet(WINDUI_URL)
-        end)
-        if okRemote and type(remote) == "string" and #remote > 1000 then
-            local ui = buildWindUI(remote)
-            if ui then
-                if type(writefile) == "function" then
-                    pcall(writefile, WINDUI_CACHE, remote)
-                end
-                return ui
-            end
-        end
-        task.wait(0.25)
-    end
     if type(readfile) == "function" then
         local okCache, cached = pcall(readfile, WINDUI_CACHE)
         if okCache and type(cached) == "string" and #cached > 1000 then
@@ -78,6 +63,18 @@ local function loadWindUI()
             if ui then
                 return ui
             end
+        end
+    end
+    local okRemote, remote = pcall(function()
+        return game:HttpGet(WINDUI_URL)
+    end)
+    if okRemote and type(remote) == "string" and #remote > 1000 then
+        local ui = buildWindUI(remote)
+        if ui then
+            if type(writefile) == "function" then
+                pcall(writefile, WINDUI_CACHE, remote)
+            end
+            return ui
         end
     end
     return nil
@@ -413,6 +410,13 @@ local tpSens = 0.004
 local tpYaw = 0
 local tpPitch = 0
 local tpDeactivate
+local invisEnabled = false
+local invisTrack = nil
+local invisConn = nil
+local invisSavedCF = nil
+local invisAnim = Instance.new("Animation")
+invisAnim.AnimationId = "rbxassetid://282574440"
+local invisEnable, invisDisable
 
 local forceLock = false
 local recoilTimer = 0
@@ -1073,7 +1077,7 @@ local function dispatch(self, ...)
         local method = getnamecallmethod()
         if method == "InvokeServer" then
             local value = select(9, ...)
-            if type(value) == "string" and signature == nil then
+            if type(value) == "string" then
                 signature = value
             end
         end
@@ -1147,6 +1151,25 @@ TabVisual:Slider({
         tpSpinSpeed = value
     end,
 })
+
+TabVisual:Toggle({
+    Title = "隐身(本地)",
+    Type = "Checkbox",
+    Value = false,
+    Callback = function(state)
+        if state then
+            invisEnable()
+        else
+            invisDisable()
+        end
+    end,
+})
+
+TabVisual:Paragraph({
+    Title = "隐身注意事项",
+    Desc = "1) 开启后本局伤害可能全部无效（打不掉血），下一局可能恢复；\n2) 画面会上下抽动；\n3) 可能卡在地下或视角异常，关闭后若未恢复请重新进对局；\n4) 其他玩家仍然能看见你，无法真正隐身。",
+})
+
 
 Window:SelectTab(1)
 
@@ -1579,17 +1602,45 @@ local function tpViewmodel(visible)
 end
 
 tpDeactivate = function()
-    tpActive = false
     tpGui.Enabled = false
+    local cam = workspace.CurrentCamera
+    local needsReset = tpActive or (cam and cam.CameraType == Enum.CameraType.Scriptable)
+    tpActive = false
+    if not needsReset then
+        return
+    end
     tpViewmodel(true)
-    pcall(function()
-        local cam = workspace.CurrentCamera
-        if cam and cam.CameraType == Enum.CameraType.Scriptable then
-            cam.CameraType = Enum.CameraType.Custom
-        end
-        UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-        UserInputService.MouseIconEnabled = true
-    end)
+    local function reset()
+        pcall(function()
+            local currentCam = workspace.CurrentCamera
+            local char = player.Character
+            local head = char and char:FindFirstChild("Head")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if currentCam then
+                currentCam.CameraType = Enum.CameraType.Custom
+                if hum then
+                    currentCam.CameraSubject = hum
+                end
+                if head then
+                    local look = currentCam.CFrame.LookVector
+                    local eye = head.Position + Vector3.new(0, 0.5, 0)
+                    currentCam.CFrame = CFrame.lookAt(eye, eye + look * 100)
+                end
+            end
+            local inMatch = player.CameraMode == Enum.CameraMode.LockFirstPerson or player.CameraMaxZoomDistance <= 1
+            if inMatch then
+                player.CameraMode = Enum.CameraMode.LockFirstPerson
+                UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+                UserInputService.MouseIconEnabled = false
+            else
+                UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+                UserInputService.MouseIconEnabled = true
+            end
+        end)
+    end
+    reset()
+    task.delay(0.1, reset)
+    task.delay(0.35, reset)
 end
 
 RunService.RenderStepped:Connect(function()
@@ -1695,4 +1746,119 @@ end
 
 pcall(function()
     RunService:BindToRenderStep("AutoSpinChar", Enum.RenderPriority.Last.Value - 1, spinUpdate)
+end)
+
+local invisRenderName = "RHD_InvisFix"
+
+local function invisHeartbeat()
+    if not invisEnabled then
+        return
+    end
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not (hrp and hum) or hum.Health <= 0 then
+        return
+    end
+    if not invisTrack then
+        local animator = hum:FindFirstChildOfClass("Animator") or hum
+        pcall(function()
+            invisTrack = animator:LoadAnimation(invisAnim)
+            invisTrack.Priority = Enum.AnimationPriority.Action
+        end)
+    end
+    if invisTrack then
+        pcall(function()
+            if not invisTrack.IsPlaying then
+                invisTrack:Play()
+            end
+            invisTrack:AdjustSpeed(0)
+            invisTrack.TimePosition = 0.3
+        end)
+    end
+    invisSavedCF = hrp.CFrame
+    hrp.CFrame = invisSavedCF + Vector3.new(0, -2, 0)
+end
+
+local function invisRender()
+    if not invisEnabled then
+        invisSavedCF = nil
+        return
+    end
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if hrp and invisSavedCF then
+        hrp.CFrame = invisSavedCF
+        invisSavedCF = nil
+    end
+    if invisTrack then
+        pcall(function()
+            invisTrack:Stop()
+        end)
+    end
+    if char then
+        for _, part in ipairs(char:GetChildren()) do
+            if part:IsA("BasePart") and (part.Name == "Head" or part.Name == "Torso" or part.Name:match("Arm") or part.Name:match("Leg")) then
+                if part.Transparency ~= 0.5 then
+                    part.Transparency = 0.5
+                end
+            end
+        end
+    end
+end
+
+invisEnable = function()
+    if invisEnabled then
+        return
+    end
+    invisEnabled = true
+    invisTrack = nil
+    invisSavedCF = nil
+    if invisConn then
+        invisConn:Disconnect()
+    end
+    invisConn = RunService.Heartbeat:Connect(invisHeartbeat)
+    pcall(function()
+        RunService:BindToRenderStep(invisRenderName, 199, invisRender)
+    end)
+end
+
+invisDisable = function()
+    if not invisEnabled then
+        return
+    end
+    invisEnabled = false
+    if invisConn then
+        invisConn:Disconnect()
+        invisConn = nil
+    end
+    pcall(function()
+        RunService:UnbindFromRenderStep(invisRenderName)
+    end)
+    if invisTrack then
+        pcall(function()
+            invisTrack:Stop()
+        end)
+        invisTrack = nil
+    end
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    pcall(function()
+        if hrp and invisSavedCF then
+            hrp.CFrame = invisSavedCF
+        end
+        if char then
+            for _, part in ipairs(char:GetChildren()) do
+                if part:IsA("BasePart") and part.Transparency == 0.5 then
+                    part.Transparency = 0
+                end
+            end
+        end
+    end)
+    invisSavedCF = nil
+end
+
+player.CharacterAdded:Connect(function()
+    invisTrack = nil
+    invisSavedCF = nil
 end)
