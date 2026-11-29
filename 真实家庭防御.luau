@@ -158,6 +158,20 @@ end
 
 Window = WindUI:CreateWindow(windowOptions)
 
+Window:Tag({
+    Title = "V1.00",
+    Color = Color3.fromHex("00CED1"),
+    Radius = 2,
+})
+
+Window:Tag({
+    Title = "Yisan",
+    Icon = "crown",
+    Color = Color3.fromHex("FFD700"),
+    Radius = 2,
+})
+
+
 task.spawn(function()
     if not uiReady then
         return
@@ -379,6 +393,8 @@ local voteGuardHopping = false
 
 local realNamecall = nil
 local signature = nil
+local damageTemplate = nil
+local DAMAGE_MULT = 5
 local warnedSignature = false
 local lastHitNote = 0
 local autoAttack = false
@@ -730,45 +746,10 @@ local function getAimTarget()
 end
 
 local function hit(humanoid, point, distance)
-    local tool = currentTool()
-    if not tool or not humanoid or not point then
-        return false
-    end
-    if not signature then
-        return false
-    end
-    local settings = getSettings(tool)
-    if not settings then
-        return false
-    end
-    stripSettingsRecoil(settings)
-    local camera = workspace.CurrentCamera
-    local hitPos = point
-    if typeof(point) == "Instance" then
-        hitPos = point.Position
-    end
-    if fireEvent and camera then
-        local fireCF = camera.CFrame
-        if hitPos then
-            fireCF = CFrame.lookAt(camera.CFrame.Position, hitPos)
-        end
-        pcall(function()
-            fireEvent:FireServer(tool, false, false, fireCF, os.clock())
-        end)
-        task.wait(0.01)
-    end
-    local stats = buildStats(settings)
-    local mods = {
-        DamageMod = 1,
-        minDamageMod = 1,
-    }
-    local ok = pcall(function()
-        damageEvent:InvokeServer(tool, humanoid, distance or 0, 1, stats, mods, nil, nil, signature, hitPos)
-    end)
-    return ok
+    return false
 end
 
-local RAPID_INTERVAL = 0.02
+local RAPID_INTERVAL = 0.09
 local MAX_RAPID_HITS = 500
 
 local function rapidKill(humanoid, point, distance)
@@ -1076,9 +1057,24 @@ local function dispatch(self, ...)
     if self == damageEvent then
         local method = getnamecallmethod()
         if method == "InvokeServer" then
-            local value = select(9, ...)
+            local args = { ... }
+            local value = args[9]
             if type(value) == "string" then
                 signature = value
+            end
+            if type(args[3]) == "number" and type(args[1]) == "Instance" and type(args[2]) == "Instance" then
+                damageTemplate = {
+                    tool = args[1],
+                    stats = args[5],
+                    mods = args[6],
+                    signature = args[9],
+                    baseDamage = args[3],
+                    count = args[4]
+                }
+                if DAMAGE_MULT ~= 1 then
+                    args[3] = args[3] * DAMAGE_MULT
+                    return realNamecall(self, table.unpack(args))
+                end
             end
         end
     end
@@ -1281,15 +1277,6 @@ TabAim:Toggle({
 })
 
 TabAim:Toggle({
-    Title = "忽略遮挡",
-    Type = "Checkbox",
-    Value = true,
-    Callback = function(state)
-        aimWallCheck = state
-    end,
-})
-
-TabAim:Toggle({
     Title = "强制锁定",
     Type = "Checkbox",
     Value = false,
@@ -1340,11 +1327,6 @@ TabAim:Slider({
 TabAim:Paragraph({
     Title = "用法",
     Desc = "开启后准星会跟随最近的目标",
-})
-
-TabAim:Paragraph({
-    Title = "遮挡",
-    Desc = "关闭忽略遮挡后，被挡住的目标不会被锁定",
 })
 
 TabProtect:Toggle({
